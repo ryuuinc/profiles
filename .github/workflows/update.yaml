@@ -3,99 +3,97 @@ name: Update
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '0 2 * * *'
   push:
     branches:
       - master
     paths-ignore:
       - '**/README.md'
 
+permissions:
+  contents: write
+
+concurrency:
+  group: update-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Push
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LOCAL_AREA_NETWORK_URL: https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list
+      APPLE_URL: https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Apple.list
+      CHINA_MEDIA_URL: https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaMedia.list
+      CHINA_DOMAIN_URL: https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaDomain.list
+      PROXY_GFWLIST_URL: https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ProxyGFWlist.list
+      GEOIP_URL: https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb
+      PARSER_URL: https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/master/Scripts/resource-parser.js
     steps:
-      - name: Set variables
+      - name: Set release metadata
         run: |
-          echo "RELEASE_NAME=Released on $(date +%Y%m%d%H%M)" >> $GITHUB_ENV
-          echo "TAG_NAME=$(date +%Y%m%d%H%M)" >> $GITHUB_ENV
-          echo "Custome_LocalAreaNetwork=https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list" >> $GITHUB_ENV
-          echo "Custome_Apple=https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Apple.list" >> $GITHUB_ENV
-          echo "Custome_ChinaMedia=https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaMedia.list" >> $GITHUB_ENV
-          echo "Custome_ChinaDomain=https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ChinaDomain.list" >> $GITHUB_ENV
-          echo "Custome_ProxyGFWlist=https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ProxyGFWlist.list" >> $GITHUB_ENV
-          echo "Custome_GeoIP=https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb" >> $GITHUB_ENV
-          echo "Custome_Parser=https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/master/Scripts/resource-parser.js" >> $GITHUB_ENV
-        shell: bash
+          set -euo pipefail
+          echo "RELEASE_NAME=Released on $(date -u +%Y%m%d%H%M)" >> "$GITHUB_ENV"
+          echo "TAG_NAME=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
 
-      - name: Generate LocalAreaNetwork file
+      - name: Generate rule files
         run: |
-          curl -sS ${Custome_LocalAreaNetwork} | grep -v "^[#\s]" | grep -v "^[[:space:]]*$" > Custome_LocalAreaNetwork.txt
-          cat Custome_LocalAreaNetwork.txt | grep -v "^PROCESS" > LocalAreaNetwork.list
-          echo "payload:" > LocalAreaNetwork.yaml
-          cat Custome_LocalAreaNetwork.txt | grep -v "^USER\|^URL" | awk '{printf "  - %s\n", $0}' >> LocalAreaNetwork.yaml
-
-      - name: Generate Apple file
-        run: |
-          curl -sS ${Custome_Apple} | grep -v "^[#\s]" | grep -v "^[[:space:]]*$" > Custome_Apple.txt
-          cat Custome_Apple.txt | grep -v "^PROCESS" > Apple.list
-          echo "payload:" > Apple.yaml
-          cat Custome_Apple.txt | grep -v "^USER\|^URL" | awk '{printf "  - %s\n", $0}' >> Apple.yaml
-
-      - name: Generate ChinaMedia file
-        run: |
-          curl -sS ${Custome_ChinaMedia} | grep -v "^[#\s]" | grep -v "^[[:space:]]*$" > Custome_ChinaMedia.txt
-          cat Custome_ChinaMedia.txt | grep -v "^PROCESS" > ChinaMedia.list
-          echo "payload:" > ChinaMedia.yaml
-          cat Custome_ChinaMedia.txt | grep -v "^USER\|^URL" | awk '{printf "  - %s\n", $0}' >> ChinaMedia.yaml
-
-      - name: Generate ChinaDomain file
-        run: |
-          curl -sS ${Custome_ChinaDomain} | grep -v "^[#\s]" | grep -v "^[[:space:]]*$" > Custome_ChinaDomain.txt
-          cat Custome_ChinaDomain.txt | grep -v "^PROCESS" > ChinaDomain.list
-          echo "payload:" > ChinaDomain.yaml
-          cat Custome_ChinaDomain.txt | grep -v "^USER\|^URL" | awk '{printf "  - %s\n", $0}' >> ChinaDomain.yaml
-
-      - name: Generate ProxyGFWlist file
-        run: |
-          curl -sS ${Custome_ProxyGFWlist} | grep -v "^[#\s]" | grep -v "^[[:space:]]*$" > Custome_ProxyGFWlist.txt
-          cat Custome_ProxyGFWlist.txt | grep -v "^PROCESS" > ProxyGFWlist.list
-          echo "payload:" > ProxyGFWlist.yaml
-          cat Custome_ProxyGFWlist.txt | grep -v "^USER\|^URL" | awk '{printf "  - %s\n", $0}' >> ProxyGFWlist.yaml
-
-      - name: Generate GeoIP file
-        run: |
-          curl -sSO ${Custome_GeoIP}
-
-      - name: Generate Parser file
-        run: |
-          curl -sS ${Custome_Parser} > resource-parser.js
-
-      - name: Move files to publish directory
-        run: |
+          set -euo pipefail
           mkdir -p publish
-          cp *.list *.yaml Country.mmdb resource-parser.js ./publish/
+
+          generate_rule_set() {
+            local name="$1"
+            local url="$2"
+
+            curl -fsSL --retry 3 --retry-delay 2 "$url" | awk -v list="publish/${name}.list" -v yaml="publish/${name}.yaml" '
+              BEGIN { print "payload:" > yaml }
+              /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+              $0 !~ /^PROCESS/ { print > list }
+              $0 !~ /^(USER|URL)/ { print "  - " $0 > yaml }
+            '
+
+            test -s "publish/${name}.list"
+            test "$(wc -l < "publish/${name}.yaml")" -gt 1
+          }
+
+          generate_rule_set LocalAreaNetwork "$LOCAL_AREA_NETWORK_URL"
+          generate_rule_set Apple "$APPLE_URL"
+          generate_rule_set ChinaMedia "$CHINA_MEDIA_URL"
+          generate_rule_set ChinaDomain "$CHINA_DOMAIN_URL"
+          generate_rule_set ProxyGFWlist "$PROXY_GFWLIST_URL"
+
+      - name: Download GeoIP and parser
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 "$GEOIP_URL" -o publish/Country.mmdb
+          curl -fsSL --retry 3 --retry-delay 2 "$PARSER_URL" -o publish/resource-parser.js
+          test -s publish/Country.mmdb
+          test -s publish/resource-parser.js
 
       - name: Release and upload assets
-        uses: softprops/action-gh-release@v2.2.2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           name: ${{ env.RELEASE_NAME }}
           tag_name: ${{ env.TAG_NAME }}
           draft: false
           prerelease: false
+          token: ${{ github.token }}
+          fail_on_unmatched_files: true
           files: |
-            ./publish/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+            publish/*
 
-      - name: Git push assets to "release" branch
+      - name: Push assets to release branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: 0
         run: |
-          cd publish || exit 1
-          git init
+          set -euo pipefail
+          cd publish
+          git init -b release
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b release
           git add -A
-          git commit -m "${{ env.RELEASE_NAME }}"
-          git remote add origin "https://${{ github.actor }}:${{ secrets.RELEASE_TOKEN }}@github.com/${{ github.repository }}"
-          git push -f origin release
+          git commit -m "${RELEASE_NAME}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin release
