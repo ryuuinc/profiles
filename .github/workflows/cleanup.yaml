@@ -1,0 +1,60 @@
+name: Cleanup Releases
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-releases
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEEP_RELEASES: 14
+      MAX_DELETE: 400
+    steps:
+      - name: Delete old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$KEEP_RELEASES" =~ ^[0-9]+$ ]] || ! [[ "$MAX_DELETE" =~ ^[0-9]+$ ]]; then
+            echo "KEEP_RELEASES and MAX_DELETE must be non-negative integers" >&2
+            exit 1
+          fi
+
+          old_releases="$(
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              --jq '.[] | [.id, .tag_name, .created_at] | @tsv' \
+              | sort -k3,3r -k2,2r \
+              | tail -n +"$((KEEP_RELEASES + 1))"
+          )"
+
+          if [ -z "$old_releases" ]; then
+            echo "No old releases to delete."
+            exit 0
+          fi
+
+          deleted=0
+          while IFS=$'\t' read -r release_id tag _; do
+            if [ "$deleted" -ge "$MAX_DELETE" ]; then
+              echo "Reached MAX_DELETE (${MAX_DELETE}), remaining releases will be cleaned next run."
+              break
+            fi
+
+            echo "Deleting release ${tag} (${release_id})"
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${release_id}"
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}"
+            deleted=$((deleted + 1))
+          done <<< "$old_releases"
+
+          echo "Deleted ${deleted} release(s)."
