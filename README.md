@@ -30,7 +30,11 @@
 
 ## 部署
 
-部署时需要在 `Actions secrets` 中添加 `RELEASE_TOKEN` 作为环境变量：
+无需额外配置 `Actions secrets`。工作流使用 GitHub Actions 内置的 `GITHUB_TOKEN`，并通过 `permissions: contents: write` 授权发布 Release 和推送 `release` 分支。
+
+如果后续新增了由 `release` 事件或 tag 推送触发的工作流，由于内置 `GITHUB_TOKEN` 不会触发新的工作流运行，届时再改用 Personal Access Token。
+
+每周日 11:00（北京时间）会自动清理旧 Release，保留最新 14 个并删除对应 tag；单次最多删除 400 个，避免触发 API 频率限制。清理不会影响 `release` 分支上的最新文件。保留数量和单次删除上限可在 `cleanup.yaml` 中调整。
 
 ## 感谢
 
